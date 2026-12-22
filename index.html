@@ -173,6 +173,7 @@ function pad2(n){ n=String(n); return n.length<2?('0'+n):n; }
 
 let myId=null, myName=null;
 let equipAll={}, events=[], accounts=[], incidents=[], activeIncidentByEquipment={};
+let incidentsLoaded=false;
 let seenEventIds=new Set(JSON.parse(localStorage.getItem('rtg_seen_events')||'[]'));
 let activeBlockCode=null;
 
@@ -417,6 +418,7 @@ function exportIncidentReport(){
   toast('Đã tạo báo cáo Breakdown/CM ('+rows.length+' bản ghi).');
 }
 function renderIncidents(){
+  incidentsLoaded=true;
   const active=incidents.filter(x=>!x.endAt);
   $('#incidentFeed').innerHTML=active.length?active.map(x=>'<div class="feed-item"><b>'+escapeHtml(x.equipmentLabel||x.equipmentId)+'</b> · '+escapeHtml(x.kind)+' · '+escapeHtml(x.incidentName)+'<span class="feed-time">Bắt đầu '+fmtDate(x.startAt)+'</span></div>').join(''):'<div class="empty">Chưa có sự cố đang mở.</div>';
   activeIncidentByEquipment={}; active.forEach(x=>activeIncidentByEquipment[x.equipmentId]=x);
@@ -434,8 +436,9 @@ async function openIncidentForBlock(code){
   const id=target[0], r=target[1], existing=activeIncidentByEquipment[id];
   if(existing){
     if(!confirm('Kết thúc '+existing.kind+' "'+existing.incidentName+'" của '+displayName(r)+'?')) return;
-    await db.collection('incidents').doc(existing.id).update({endAt:Date.now(),endedBy:myName});
-    toast('Đã kết thúc ghi nhận '+existing.kind+'.'); return;
+    try{ await db.collection('incidents').doc(existing.id).update({endAt:Date.now(),endedBy:myName}); toast('Đã kết thúc ghi nhận '+existing.kind+'.'); }
+    catch(err){ toast('Không thể kết thúc ghi nhận: '+err.message); }
+    return;
   }
   const kind=prompt('Nhập loại sự kiện: Breakdown hoặc CM','Breakdown');
   if(!kind) return;
@@ -447,18 +450,19 @@ async function openIncidentForBlock(code){
   if(!Number.isInteger(pick)||pick<0||pick>presets.length) return;
   let incidentName=pick===presets.length?prompt('Nhập tên sự cố/công việc:'):presets[pick];
   if(!incidentName||!incidentName.trim()) return;
-  await db.collection('incidents').add({equipmentId:id,equipmentLabel:displayName(r),block:code,kind:normalized==='cm'?'CM':'Breakdown',incidentName:incidentName.trim(),startAt:Date.now(),startBy:myName,endAt:null,endedBy:null});
-  toast('Đã ghi nhận '+kind+' cho '+displayName(r)+'.');
+  try{ await db.collection('incidents').add({equipmentId:id,equipmentLabel:displayName(r),block:code,kind:normalized==='cm'?'CM':'Breakdown',incidentName:incidentName.trim(),startAt:Date.now(),startBy:myName,endAt:null,endedBy:null}); toast('Đã ghi nhận '+kind+' cho '+displayName(r)+'.'); }
+  catch(err){ toast('Không thể lưu Breakdown/CM: '+err.message); }
 }
 function renderEquipmentAdmin(){
+  if(!incidentsLoaded){ $('#equipmentAdmin').innerHTML='<div class="empty">Đang tải nhật ký Breakdown/CM…</div>'; return; }
   const rows=Object.keys(equipAll).map(id=>({id:id,r:equipAll[id]})).filter(x=>x.r.active!==false);
   $('#equipmentAdmin').innerHTML=rows.length?'<table><thead><tr><th>Thiết bị</th><th>Block</th><th></th></tr></thead><tbody>'+rows.map(x=>'<tr><td>'+escapeHtml(displayName(x.r))+'</td><td>'+escapeHtml(x.r.block||'Chưa gán')+'</td><td><button class="btn btn-ghost" data-retire="'+escapeHtml(x.id)+'">Ngừng sử dụng</button></td></tr>').join('')+'</tbody></table>':'<div class="empty">Không có thiết bị đang hoạt động.</div>';
   $('#equipmentAdmin').querySelectorAll('[data-retire]').forEach(btn=>btn.addEventListener('click',async function(){
     const id=this.getAttribute('data-retire'), r=equipAll[id];
     if(activeIncidentByEquipment[id]){toast('Hãy kết thúc Breakdown/CM trước khi ngừng thiết bị.');return;}
     if(!confirm('Ngừng sử dụng '+displayName(r)+'? Lịch sử sẽ được giữ nguyên.'))return;
-    await db.collection('equipment').doc(id).set({active:false,retiredAt:Date.now(),retiredBy:myName},{merge:true});
-    toast('Đã ngừng sử dụng '+displayName(r)+'.');
+    try{ await db.collection('equipment').doc(id).set({active:false,retiredAt:Date.now(),retiredBy:myName},{merge:true}); toast('Đã ngừng sử dụng '+displayName(r)+'.'); }
+    catch(err){ toast('Không thể ngừng thiết bị: '+err.message); }
   }));
 }
 
