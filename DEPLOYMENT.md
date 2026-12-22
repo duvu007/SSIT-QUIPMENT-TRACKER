@@ -1,23 +1,22 @@
-# SSIT Equipment Tracker — scheduled reports
+# SSIT Equipment Tracker — manual Excel reports
 
-This branch contains the UI/reporting work and Firebase scheduled functions.
+This branch uses client-side Excel generation in the browser. Users select a reporting period and click **Xuất Excel + phân tích**.
 
-## Scheduled exports (Asia/Ho_Chi_Minh)
-- Breakdown/CM shift report: every day at 06:30 and 18:30. The function captures incidents started or ended in the preceding 12-hour shift, plus incidents still open at the cutoff.
-- Movement report: weekly (Monday 06:00), monthly (day 1 at 06:00), yearly (January 1 at 06:00).
-- Files are written under the Firebase Storage `reports/` folder. Metadata is written to Firestore collection `reportFiles`.
+## No scheduled backend required
+- No Cloud Functions or Cloud Scheduler.
+- No Firebase Blaze upgrade is required for the manual report feature itself.
+- No automated files are generated while the app is closed.
+- Existing Firebase Firestore remains the data source for movement and incident records.
 
-## Deploy
-Requirements: Node.js 20, Firebase CLI, access to the Firebase project, and the Blaze plan (scheduled functions use Cloud Scheduler and require billing).
-1. Run `npm install -g firebase-tools`
-2. Run `firebase login`
-3. From the repository root run `firebase use --add` and select `ssit-equipment-tracker`
-4. Run `cd functions && npm install && cd ..`
-5. Run `firebase deploy --only functions`
+## Reports
+The movement export workbook contains:
+- Movement event detail for the selected period.
+- Equipment movement frequency ranking.
+- Dispatcher movement frequency ranking.
 
-Do not deploy Firestore or Storage rules from this branch. Existing rules are intentionally left untouched. Check the project's current Firestore and Storage rules before using this build in production.
+Breakdown/CM is recorded in Firestore from the app's right-click block action. This version displays active incidents; scheduled shift Excel exports are intentionally excluded.
 
-## Notes
-- The web UI exports movement reports on demand to Excel.
-- Dispatcher rankings use the name selected in the app; the current app does not authenticate dispatcher identity.
-- The UI's equipment retirement action is a soft delete: it hides equipment from the active yard view and retains its historical records.
+## Important
+- Dispatcher attribution uses the display name selected in the app, not verified user authentication.
+- The app must be able to read the relevant Firestore history to build complete reports.
+- No Firestore or Storage security rules are changed by this branch.
