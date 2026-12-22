@@ -6,7 +6,7 @@
 <title>SSIT_EQUIPMENT TRACKER</title>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <style>
 :root{
   --bg:#f4f5f7; --card:#ffffff; --text:#1a1d21; --sub:#6b7280;
@@ -58,6 +58,10 @@ th{color:var(--sub);font-size:11px;text-transform:uppercase}
 .modal select{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:14px;margin-bottom:10px}
 .row{display:flex;gap:8px;margin-top:8px}
 .hidden{display:none !important}
+.ctx{position:fixed;background:var(--card);border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.2);z-index:40;display:flex;flex-direction:column;min-width:150px}
+.ctx button{border:none;background:transparent;padding:10px 14px;text-align:left;cursor:pointer;font-size:13px}
+.ctx button:hover{background:var(--idle)}
+.modal input{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--border);margin-bottom:10px}
 .whoami-row{display:flex;align-items:center;gap:8px}
 </style>
 </head>
@@ -110,7 +114,7 @@ th{color:var(--sub);font-size:11px;text-transform:uppercase}
   <table><thead><tr><th>Thiết bị</th><th>Vị trí</th></tr></thead><tbody id="tpTableBody"></tbody></table>
 
   <div class="section-title">Báo cáo lịch sử di chuyển</div>
-  <div class="add-row"><select id="reportPeriod"><option value="week">7 ngày gần nhất</option><option value="month">Tháng hiện tại</option><option value="year">Năm hiện tại</option><option value="all">Toàn bộ lịch sử</option></select><button class="btn btn-primary" id="exportMovesBtn">Xuất báo cáo di chuyển</button><button class="btn btn-ghost" id="exportIncidentsBtn">Xuất báo cáo Breakdown/CM</button></div>
+  <div class="add-row"><select id="reportPeriod"><option value="lastshift">Ca vừa kết thúc (06:30/18:30)</option><option value="shift">Ca hiện tại</option><option value="week">7 ngày gần nhất</option><option value="month">Tháng hiện tại</option><option value="year">Năm hiện tại</option><option value="all">Toàn bộ lịch sử</option></select><button class="btn btn-primary" id="exportMovesBtn">Xuất báo cáo di chuyển</button><button class="btn btn-ghost" id="exportIncidentsBtn">Xuất báo cáo Breakdown/CM</button></div>
   <div class="section-title">Nhật ký Breakdown / CM đang mở</div>
   <div id="incidentFeed" class="feed"><div class="empty">Chưa có sự cố đang mở.</div></div>
   <div class="section-title">Nhật ký chuyển block (toàn bộ)</div>
@@ -121,6 +125,12 @@ th{color:var(--sub);font-size:11px;text-transform:uppercase}
 </main>
 
 <div class="toast" id="toast"></div>
+<div class="modal-bg" id="incModalBg"><div class="modal">
+  <h3 id="incTitle"></h3>
+  <select id="incSelect"></select>
+  <input id="incCustom" class="hidden" placeholder="Nhập tên sự cố/công việc">
+  <div class="row"><button class="btn btn-primary" id="incOk">Bắt đầu ghi nhận</button><button class="btn btn-ghost" id="incCancel">Huỷ</button></div>
+</div></div>
 
 <div class="modal-bg" id="assignModalBg">
   <div class="modal">
@@ -180,7 +190,7 @@ let activeBlockCode=null;
 const $=function(s){ return document.querySelector(s); };
 function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); setTimeout(function(){ t.classList.remove('show'); },5000); }
 function escapeHtml(s){ return String(s).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
-function fmtTime(ts){ try{ return new Date(ts).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'}); }catch(e){return '';} }
+function fmtTime(ts){ try{ return new Date(ts).toLocaleString('vi-VN',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}); }catch(e){return '';} }
 function displayName(r){ return r.type==='RTG' ? ('RTG-'+r.name) : r.name; }
 function sibling(block){ if(!block) return null; const d=block[0], L=block.slice(1); return (d==='1'?'2':'1')+L; }
 function equipsAtBlock(code, type){ return Object.keys(equipAll).map(function(k){return [k,equipAll[k]];}).filter(function(e){ return e[1].active!==false && e[1].block===code && (!type || e[1].type===type); }); }
@@ -385,37 +395,91 @@ document.addEventListener('DOMContentLoaded', function(){
 
 /* ---------- reports, incidents and equipment retirement ---------- */
 function fmtDate(ts){ return new Date(ts).toLocaleString('vi-VN'); }
-function getPeriodStart(period){
-  const d=new Date(); if(period==='week') return Date.now()-7*86400000;
-  if(period==='month') return new Date(d.getFullYear(),d.getMonth(),1).getTime();
-  if(period==='year') return new Date(d.getFullYear(),0,1).getTime();
-  return 0;
+function shiftStart(t){
+  const d=new Date(t); d.setSeconds(0,0);
+  const m=d.getHours()*60+d.getMinutes();
+  if(m>=1110) d.setHours(18,30);
+  else if(m>=390) d.setHours(6,30);
+  else { d.setDate(d.getDate()-1); d.setHours(18,30); }
+  return d.getTime();
 }
-function exportMovementReport(){
-  if(typeof XLSX==='undefined'){ toast('Không tải được thư viện Excel.'); return; }
-  const period=$('#reportPeriod').value, start=getPeriodStart(period);
-  const rows=events.filter(e=>Number(e.ts||0)>=start).sort((a,b)=>a.ts-b.ts);
-  const byRtg={}, byDispatcher={};
-  rows.forEach(e=>{ const label=e.label||'Không rõ'; const who=e.dispatcher||'Không rõ'; if(/^RTG[-\s]/i.test(label)) byRtg[label]=(byRtg[label]||0)+1; byDispatcher[who]=(byDispatcher[who]||0)+1; });
-  const sortCounts=o=>Object.keys(o).map(k=>({Tên:k,Số_lần:o[k]})).sort((a,b)=>b.Số_lần-a.Số_lần);
-  const wb=XLSX.utils.book_new();
-  const detail=rows.map(e=>({Thiet_bi:e.label||'',Tu_block:e.fromBlock||'',Den_block:e.toBlock||'',Dispatcher:e.dispatcher||'',Thoi_gian:fmtDate(e.ts)}));
-  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(detail.length?detail:[{Thong_bao:'Không có dữ liệu trong kỳ'}]),'Lich su di chuyen');
-  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(sortCounts(byRtg)),'RTG di chuyen nhieu');
-  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(sortCounts(byDispatcher)),'Dispatcher nhieu lenh');
-  XLSX.writeFile(wb,'SSIT_Movement_Report_'+period+'_'+new Date().toISOString().slice(0,10)+'.xlsx');
-  toast('Đã tạo báo cáo Excel ('+rows.length+' lượt di chuyển).');
+function getRange(period){
+  const now=Date.now(), d=new Date(), cur=shiftStart(now);
+  if(period==='shift') return [cur,now];
+  if(period==='lastshift') return [shiftStart(cur-60000),cur];
+  if(period==='week') return [now-7*86400000,now];
+  if(period==='month') return [new Date(d.getFullYear(),d.getMonth(),1).getTime(),now];
+  if(period==='year') return [new Date(d.getFullYear(),0,1).getTime(),now];
+  return [0,now];
 }
-function exportIncidentReport(){
-  if(typeof XLSX==='undefined'){ toast('Không tải được thư viện Excel.'); return; }
-  const start=getPeriodStart($('#reportPeriod').value);
-  const rows=incidents.filter(x=>Number(x.startAt||0)>=start || (x.endAt && Number(x.endAt)>=start) || (!x.endAt && Number(x.startAt||0)<start))
-    .sort((a,b)=>Number(a.startAt||0)-Number(b.startAt||0))
-    .map(x=>({Thiet_bi:x.equipmentLabel||x.equipmentId||'',Block:x.block||'',Loai:x.kind||'',Ten_su_co_cong_viec:x.incidentName||'',Thoi_gian_bat_dau:fmtDate(x.startAt),Thoi_gian_ket_thuc:x.endAt?fmtDate(x.endAt):'Chưa kết thúc',Nguoi_ghi_nhan:x.startBy||'',Nguoi_ket_thuc:x.endedBy||''}));
-  const wb=XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows.length?rows:[{Thong_bao:'Không có dữ liệu trong kỳ'}]),'Breakdown CM');
-  XLSX.writeFile(wb,'SSIT_Breakdown_CM_'+$('#reportPeriod').value+'_'+new Date().toISOString().slice(0,10)+'.xlsx');
-  toast('Đã tạo báo cáo Breakdown/CM ('+rows.length+' bản ghi).');
+function stamp(){ const d=new Date(); return d.getFullYear()+pad2(d.getMonth()+1)+pad2(d.getDate())+'_'+pad2(d.getHours())+pad2(d.getMinutes()); }
+function addSheet(wb,name,heads,rows){
+  const ws=wb.addWorksheet(name);
+  ws.addRow(heads).font={bold:true};
+  rows.forEach(function(r){ ws.addRow(r); });
+  if(!rows.length) ws.addRow(['Không có dữ liệu trong kỳ']);
+  ws.columns.forEach(function(c){ c.width=24; });
+  return ws;
+}
+function countBy(list,fn){
+  const o={}; list.forEach(function(x){ const k=fn(x); if(k) o[k]=(o[k]||0)+1; });
+  return Object.keys(o).map(function(k){return [k,o[k]];}).sort(function(a,b){return b[1]-a[1];});
+}
+function barChart(title,data){
+  const top=data.slice(0,10), c=document.createElement('canvas');
+  c.width=640; c.height=50+top.length*30;
+  const g=c.getContext('2d');
+  g.fillStyle='#fff'; g.fillRect(0,0,c.width,c.height);
+  g.fillStyle='#111'; g.font='bold 16px Arial'; g.fillText(title,10,24);
+  g.font='13px Arial';
+  top.forEach(function(r,i){
+    const y=42+i*30, w=420*r[1]/top[0][1];
+    g.fillStyle='#111'; g.fillText(String(r[0]).slice(0,20),10,y+15);
+    g.fillStyle='#2563eb'; g.fillRect(170,y,w,20);
+    g.fillStyle='#111'; g.fillText(r[1],178+w,y+15);
+  });
+  return {url:c.toDataURL('image/png'),w:c.width,h:c.height};
+}
+function addCharts(wb,charts){
+  const ws=wb.addWorksheet('Bieu do'); let row=0;
+  charts.forEach(function(ch){
+    if(!ch[1].length) return;
+    const img=barChart(ch[0],ch[1]);
+    ws.addImage(wb.addImage({base64:img.url,extension:'png'}),{tl:{col:0,row:row},ext:{width:img.w,height:img.h}});
+    row+=Math.ceil(img.h/20)+2;
+  });
+}
+async function saveBook(wb,name){
+  const buf=await wb.xlsx.writeBuffer();
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+  a.download=name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); },1000);
+}
+async function exportMovementReport(){
+  if(typeof ExcelJS==='undefined'){ toast('Không tải được thư viện Excel.'); return; }
+  const period=$('#reportPeriod').value, range=getRange(period);
+  const rows=events.filter(e=>e.ts>=range[0]&&e.ts<range[1]+1).sort((a,b)=>a.ts-b.ts);
+  const rtg=countBy(rows,e=>/^RTG-/.test(e.label)?e.label:null), who=countBy(rows,e=>e.dispatcher||'Không rõ'), blk=countBy(rows,e=>e.toBlock);
+  const wb=new ExcelJS.Workbook();
+  addSheet(wb,'Tong hop',['Chỉ số','Giá trị'],[['Từ',range[0]?fmtDate(range[0]):'Đầu lịch sử'],['Đến',fmtDate(range[1])],['Tổng lượt điều chuyển',rows.length],['RTG chuyển nhiều nhất',rtg[0]?rtg[0][0]+' ('+rtg[0][1]+')':''],['Người điều chuyển nhiều nhất',who[0]?who[0][0]+' ('+who[0][1]+')':'']]);
+  addCharts(wb,[['Số lượt theo RTG (top 10)',rtg],['Số lượt theo Dispatcher (top 10)',who],['Block được chuyển đến (top 10)',blk]]);
+  addSheet(wb,'Lich su di chuyen',['Thời gian','Thiết bị','Từ','Đến','Dispatcher'],rows.map(e=>[fmtDate(e.ts),e.label,e.fromBlock,e.toBlock,e.dispatcher]));
+  addSheet(wb,'Theo RTG',['RTG','Số lượt'],rtg);
+  addSheet(wb,'Theo Dispatcher',['Dispatcher','Số lượt'],who);
+  await saveBook(wb,'SSIT_Movement_'+period+'_'+stamp()+'.xlsx');
+  toast('Đã tạo báo cáo ('+rows.length+' lượt).');
+}
+async function exportIncidentReport(){
+  if(typeof ExcelJS==='undefined'){ toast('Không tải được thư viện Excel.'); return; }
+  const period=$('#reportPeriod').value, range=getRange(period);
+  const rows=incidents.filter(x=>x.startAt<=range[1]&&(!x.endAt||x.endAt>=range[0])).sort((a,b)=>a.startAt-b.startAt);
+  const wb=new ExcelJS.Workbook();
+  addSheet(wb,'Breakdown CM',['Thiết bị','Block','Loại','Tên sự cố','Bắt đầu','Kết thúc','Phút trong kỳ','Người ghi','Người kết thúc'],
+    rows.map(x=>[x.equipmentLabel,x.block,x.kind,x.incidentName,fmtDate(x.startAt),x.endAt?fmtDate(x.endAt):'Chưa kết thúc',Math.max(0,Math.round((Math.min(x.endAt||range[1],range[1])-Math.max(x.startAt,range[0]||x.startAt))/60000)),x.startBy,x.endedBy||'']));
+  addCharts(wb,[['Số sự cố theo thiết bị',countBy(rows,x=>x.equipmentLabel)],['Số lần theo tên sự cố',countBy(rows,x=>x.incidentName)]]);
+  await saveBook(wb,'SSIT_Breakdown_CM_'+period+'_'+stamp()+'.xlsx');
+  toast('Đã tạo báo cáo ('+rows.length+' sự cố).');
 }
 function renderIncidents(){
   incidentsLoaded=true;
@@ -423,35 +487,53 @@ function renderIncidents(){
   $('#incidentFeed').innerHTML=active.length?active.map(x=>'<div class="feed-item"><b>'+escapeHtml(x.equipmentLabel||x.equipmentId)+'</b> · '+escapeHtml(x.kind)+' · '+escapeHtml(x.incidentName)+'<span class="feed-time">Bắt đầu '+fmtDate(x.startAt)+'</span></div>').join(''):'<div class="empty">Chưa có sự cố đang mở.</div>';
   activeIncidentByEquipment={}; active.forEach(x=>activeIncidentByEquipment[x.equipmentId]=x);
 }
-async function openIncidentForBlock(code){
+const PRESETS={Breakdown:['Engine','Electrical','Hydraulic','Tyre'],CM:['Preventive Maintenance','Corrective Maintenance','Inspection']};
+let lastPoint={x:100,y:100};
+document.addEventListener('contextmenu',function(e){ lastPoint={x:e.clientX,y:e.clientY}; },true);
+function closeMenu(){ const m=$('.ctx'); if(m) m.remove(); }
+document.addEventListener('click',closeMenu);
+window.addEventListener('scroll',closeMenu,true);
+function showMenu(items){
+  closeMenu();
+  const m=document.createElement('div'); m.className='ctx';
+  items.forEach(function(it){ const btn=document.createElement('button'); btn.textContent=it[0]; btn.addEventListener('click',function(e){ e.stopPropagation(); closeMenu(); it[1](); }); m.appendChild(btn); });
+  document.body.appendChild(m);
+  m.style.left=Math.max(4,Math.min(lastPoint.x,innerWidth-m.offsetWidth-4))+'px';
+  m.style.top=Math.max(4,Math.min(lastPoint.y,innerHeight-m.offsetHeight-4))+'px';
+}
+function openIncidentForBlock(code){
+  if(!myName) return;
+  if(!incidentsLoaded){ toast('Chưa tải xong nhật ký Breakdown/CM.'); return; }
   const devices=equipsAtBlock(code);
-  if(!devices.length){ toast('Block '+code+' chưa có thiết bị để ghi nhận Breakdown/CM.'); return; }
-  let target=devices[0];
-  if(devices.length>1){
-    const names=devices.map((x,i)=>(i+1)+'. '+displayName(x[1])).join('\n');
-    const choice=Number(prompt('Chọn thiết bị trong block '+code+':\n'+names,'1'))-1;
-    if(!Number.isInteger(choice)||choice<0||choice>=devices.length) return;
-    target=devices[choice];
-  }
-  const id=target[0], r=target[1], existing=activeIncidentByEquipment[id];
-  if(existing){
-    if(!confirm('Kết thúc '+existing.kind+' "'+existing.incidentName+'" của '+displayName(r)+'?')) return;
-    try{ await db.collection('incidents').doc(existing.id).update({endAt:Date.now(),endedBy:myName}); toast('Đã kết thúc ghi nhận '+existing.kind+'.'); }
-    catch(err){ toast('Không thể kết thúc ghi nhận: '+err.message); }
-    return;
-  }
-  const kind=prompt('Nhập loại sự kiện: Breakdown hoặc CM','Breakdown');
-  if(!kind) return;
-  const normalized=kind.trim().toLowerCase();
-  if(!['breakdown','cm'].includes(normalized)){ toast('Chỉ chấp nhận Breakdown hoặc CM.'); return; }
-  const presets=normalized==='breakdown'?['Engine','Electrical','Hydraulic','Tyre','Other']:['Preventive Maintenance','Corrective Maintenance','Inspection','Other'];
-  const menu=presets.map((v,i)=>(i+1)+'. '+v).join('\n')+'\n'+(presets.length+1)+'. Nhập tên khác';
-  const pick=Number(prompt('Chọn tên sự cố/công việc:\n'+menu,'1'))-1;
-  if(!Number.isInteger(pick)||pick<0||pick>presets.length) return;
-  let incidentName=pick===presets.length?prompt('Nhập tên sự cố/công việc:'):presets[pick];
-  if(!incidentName||!incidentName.trim()) return;
-  try{ await db.collection('incidents').add({equipmentId:id,equipmentLabel:displayName(r),block:code,kind:normalized==='cm'?'CM':'Breakdown',incidentName:incidentName.trim(),startAt:Date.now(),startBy:myName,endAt:null,endedBy:null}); toast('Đã ghi nhận '+kind+' cho '+displayName(r)+'.'); }
-  catch(err){ toast('Không thể lưu Breakdown/CM: '+err.message); }
+  if(!devices.length){ toast('Block '+code+' chưa có thiết bị.'); return; }
+  const items=[];
+  devices.forEach(function(d){
+    const id=d[0], name=displayName(d[1]), ex=activeIncidentByEquipment[id];
+    if(ex) items.push(['Kết thúc '+ex.kind+' · '+name, function(){ endIncident(ex,name); }]);
+    else ['Breakdown','CM'].forEach(function(k){ items.push([k+' · '+name, function(){ openIncidentModal(id,name,code,k); }]); });
+  });
+  showMenu(items);
+}
+async function endIncident(ex,name){
+  if(!await customConfirm('Kết thúc '+ex.kind+' "'+ex.incidentName+'" của '+name+'?')) return;
+  try{ await db.collection('incidents').doc(ex.id).update({endAt:Date.now(),endedBy:myName}); toast('Đã kết thúc '+ex.kind+'.'); }
+  catch(err){ toast('Lỗi: '+err.message); }
+}
+function openIncidentModal(id,name,code,kind){
+  $('#incTitle').textContent=kind+' · '+name+' · block '+code;
+  $('#incSelect').innerHTML=PRESETS[kind].map(function(v){return '<option>'+v+'</option>';}).join('')+'<option value="">Tự nhập…</option>';
+  $('#incCustom').value=''; $('#incCustom').classList.add('hidden');
+  $('#incSelect').onchange=function(){ $('#incCustom').classList.toggle('hidden',this.value!==''); };
+  $('#incCancel').onclick=function(){ $('#incModalBg').classList.remove('open'); };
+  $('#incOk').onclick=async function(){
+    const incidentName=($('#incSelect').value||$('#incCustom').value).trim();
+    if(!incidentName){ toast('Chưa nhập tên sự cố.'); return; }
+    $('#incModalBg').classList.remove('open');
+    if(activeIncidentByEquipment[id]){ toast(name+' đã có sự cố đang mở.'); return; }
+    try{ await db.collection('incidents').add({equipmentId:id,equipmentLabel:name,block:code,kind:kind,incidentName:incidentName,startAt:Date.now(),startBy:myName,endAt:null,endedBy:null}); toast('Đã ghi nhận '+kind+' cho '+name+'.'); }
+    catch(err){ toast('Lỗi: '+err.message); }
+  };
+  $('#incModalBg').classList.add('open');
 }
 function renderEquipmentAdmin(){
   if(!incidentsLoaded){ $('#equipmentAdmin').innerHTML='<div class="empty">Đang tải nhật ký Breakdown/CM…</div>'; return; }
