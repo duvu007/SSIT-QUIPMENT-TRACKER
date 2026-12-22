@@ -110,7 +110,7 @@ th{color:var(--sub);font-size:11px;text-transform:uppercase}
   <table><thead><tr><th>Thiết bị</th><th>Vị trí</th></tr></thead><tbody id="tpTableBody"></tbody></table>
 
   <div class="section-title">Báo cáo lịch sử di chuyển</div>
-  <div class="add-row"><select id="reportPeriod"><option value="week">7 ngày gần nhất</option><option value="month">Tháng hiện tại</option><option value="year">Năm hiện tại</option><option value="all">Toàn bộ lịch sử</option></select><button class="btn btn-primary" id="exportMovesBtn">Xuất Excel + phân tích</button></div>
+  <div class="add-row"><select id="reportPeriod"><option value="week">7 ngày gần nhất</option><option value="month">Tháng hiện tại</option><option value="year">Năm hiện tại</option><option value="all">Toàn bộ lịch sử</option></select><button class="btn btn-primary" id="exportMovesBtn">Xuất báo cáo di chuyển</button><button class="btn btn-ghost" id="exportIncidentsBtn">Xuất báo cáo Breakdown/CM</button></div>
   <div class="section-title">Nhật ký Breakdown / CM đang mở</div>
   <div id="incidentFeed" class="feed"><div class="empty">Chưa có sự cố đang mở.</div></div>
   <div class="section-title">Nhật ký chuyển block (toàn bộ)</div>
@@ -375,6 +375,7 @@ document.addEventListener('DOMContentLoaded', function(){
   $('#addAccountBtn').addEventListener('click', addAccountClick);
   $('#newAccountName').addEventListener('keydown', function(e){ if(e.key==='Enter') addAccountClick(); });
   $('#switchAccountBtn').addEventListener('click', switchAccount);\n  $('#exportMovesBtn').addEventListener('click', exportMovementReport);
+  $('#exportIncidentsBtn').addEventListener('click', exportIncidentReport);
 
   init();
 });
@@ -402,6 +403,17 @@ function exportMovementReport(){
   XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(sortCounts(byDispatcher)),'Dispatcher nhieu lenh');
   XLSX.writeFile(wb,'SSIT_Movement_Report_'+period+'_'+new Date().toISOString().slice(0,10)+'.xlsx');
   toast('Đã tạo báo cáo Excel ('+rows.length+' lượt di chuyển).');
+}
+function exportIncidentReport(){
+  if(typeof XLSX==='undefined'){ toast('Không tải được thư viện Excel.'); return; }
+  const start=getPeriodStart($('#reportPeriod').value);
+  const rows=incidents.filter(x=>Number(x.startAt||0)>=start || (x.endAt && Number(x.endAt)>=start) || (!x.endAt && Number(x.startAt||0)<start))
+    .sort((a,b)=>Number(a.startAt||0)-Number(b.startAt||0))
+    .map(x=>({Thiet_bi:x.equipmentLabel||x.equipmentId||'',Block:x.block||'',Loai:x.kind||'',Ten_su_co_cong_viec:x.incidentName||'',Thoi_gian_bat_dau:fmtDate(x.startAt),Thoi_gian_ket_thuc:x.endAt?fmtDate(x.endAt):'Chưa kết thúc',Nguoi_ghi_nhan:x.startBy||'',Nguoi_ket_thuc:x.endedBy||''}));
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows.length?rows:[{Thong_bao:'Không có dữ liệu trong kỳ'}]),'Breakdown CM');
+  XLSX.writeFile(wb,'SSIT_Breakdown_CM_'+$('#reportPeriod').value+'_'+new Date().toISOString().slice(0,10)+'.xlsx');
+  toast('Đã tạo báo cáo Breakdown/CM ('+rows.length+' bản ghi).');
 }
 function renderIncidents(){
   const active=incidents.filter(x=>!x.endAt);
