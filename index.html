@@ -237,7 +237,7 @@ function renderMap(){
       const code=n+L;
       if(RTG_LETTERS.indexOf(L)!==-1){
         const found=equipsAtBlock(code,'RTG')[0];
-        if(found){ html+='<div class="block-cell occ" data-letter="'+L+'" title="'+code+'"><div class="bc-code">'+code+'</div><div class="bc-rtg">'+escapeHtml(displayName(found[1]))+'</div></div>'; }
+        if(found){ html+='<div class="block-cell occ" data-letter="'+L+'" data-block="'+code+'" title="'+code+'"><div class="bc-code">'+code+'</div><div class="bc-rtg">'+escapeHtml(displayName(found[1]))+'</div></div>'; }
         else{ html+='<div class="block-cell idle" data-letter="'+L+'" title="'+code+'"><div class="bc-code">'+code+'</div></div>'; }
       }else{
         const list=equipsAtBlock(code);
@@ -248,7 +248,7 @@ function renderMap(){
     });
   });
   grid.innerHTML=html;
-  grid.querySelectorAll('[data-letter]').forEach(function(cell){ cell.addEventListener('click',function(){ handleRtgLetterClick(cell.getAttribute('data-letter')); }); cell.addEventListener('contextmenu',function(e){ e.preventDefault(); openIncidentForBlock(cell.title); }); });
+  grid.querySelectorAll('[data-letter]').forEach(function(cell){ cell.addEventListener('click',function(){ handleRtgBlockClick(cell.getAttribute('data-block')); }); cell.addEventListener('contextmenu',function(e){ e.preventDefault(); openIncidentForBlock(cell.title); }); });
   grid.querySelectorAll('[data-assign-block]').forEach(function(cell){ cell.addEventListener('click',function(){ openAssignModal(cell.getAttribute('data-assign-block')); }); cell.addEventListener('contextmenu',function(e){ e.preventDefault(); openIncidentForBlock(cell.getAttribute('data-assign-block')); }); });
 }
 
@@ -269,11 +269,10 @@ function renderExtraZones(){
   g.querySelectorAll('[data-assign-block]').forEach(function(cell){ cell.addEventListener('click',function(){ openAssignModal(cell.getAttribute('data-assign-block')); }); cell.addEventListener('contextmenu',function(e){ e.preventDefault(); openIncidentForBlock(cell.getAttribute('data-assign-block')); }); });
 }
 
-function handleRtgLetterClick(letter){
-  const f1=equipsAtBlock('1'+letter,'RTG')[0], f2=equipsAtBlock('2'+letter,'RTG')[0];
-  const found=f1||f2;
-  if(found){ confirmAndMove(found[0], sibling(found[1].block)); }
-  else{ openRtgAssignModal(letter); }
+function handleRtgBlockClick(code){
+  const found=equipsAtBlock(code,'RTG')[0];
+  if(found){ confirmAndMove(found[0], sibling(code)); }
+  else{ openRtgAssignModal(code.slice(1),code); }
 }
 
 function renderTpTable(){
@@ -306,10 +305,10 @@ function openAssignModal(code){
   else{ $('#assignDeviceSelect').innerHTML=devices.map(function(id){ const r=equipAll[id]; return '<option value="'+id+'">'+escapeHtml(displayName(r))+(r.block?' (hiện ở '+escapeHtml(r.block)+')':'')+'</option>'; }).join(''); }
   $('#assignModalBg').classList.add('open');
 }
-function openRtgAssignModal(letter){
-  activeBlockCode='1'+letter;
+function openRtgAssignModal(letter, targetBlock){
+  activeBlockCode=targetBlock||('1'+letter);
   $('#assignModalBg').dataset.mode='rtg';
-  $('#assignModalTitle').textContent='Gán RTG vào block '+letter+' (block 1)';
+  $('#assignModalTitle').textContent='Gán RTG vào block '+activeBlockCode;
   const unassigned=Object.keys(equipAll).filter(function(id){ return equipAll[id].active!==false && equipAll[id].type==='RTG' && !equipAll[id].block; });
   if(unassigned.length===0){ $('#assignDeviceSelect').innerHTML='<option value="">(không có RTG nào đang trống)</option>'; }
   else{ $('#assignDeviceSelect').innerHTML=unassigned.map(function(id){ return '<option value="'+id+'">'+escapeHtml(displayName(equipAll[id]))+'</option>'; }).join(''); }
