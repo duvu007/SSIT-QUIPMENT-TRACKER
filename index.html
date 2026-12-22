@@ -6,6 +6,7 @@
 <title>SSIT_EQUIPMENT TRACKER</title>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <style>
 :root{
   --bg:#f4f5f7; --card:#ffffff; --text:#1a1d21; --sub:#6b7280;
@@ -57,6 +58,15 @@ th{color:var(--sub);font-size:11px;text-transform:uppercase}
 .modal select{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:14px;margin-bottom:10px}
 .row{display:flex;gap:8px;margin-top:8px}
 .hidden{display:none !important}
+.block-cell.bd,.block-cell .dev.bd{background:#8b0000;color:#fff}
+.block-cell .dev{display:block;width:100%;font-size:10px;font-weight:700;line-height:1.3}
+tr.bd td{background:#8b0000;color:#fff}
+.btn-del{background:var(--danger);color:#fff}
+.ctx{position:fixed;background:var(--card);border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.2);z-index:40;display:flex;flex-direction:column;min-width:190px;max-height:75vh;overflow-y:auto}
+.ctx .ctx-sep{height:1px;background:var(--border);margin:4px 0}
+.ctx button{border:none;background:transparent;padding:10px 14px;text-align:left;cursor:pointer;font-size:13px}
+.ctx button:hover{background:var(--idle)}
+.modal input{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--border);margin-bottom:10px}
 .whoami-row{display:flex;align-items:center;gap:8px}
 </style>
 </head>
@@ -90,7 +100,8 @@ th{color:var(--sub);font-size:11px;text-transform:uppercase}
   <div class="legend">
     <span class="legend-item"><span class="dot dot-rtg"></span>RTG đang đứng</span>
     <span class="legend-item"><span class="dot dot-idle"></span>Chưa có thiết bị (bấm để gán)</span>
-    <span class="legend-item"><span class="dot dot-tpsp"></span>Có Top Pick / Side Pick (bấm để đổi)</span>
+    <span class="legend-item"><span class="dot" style="background:#8b0000"></span>Đang BD/CM</span>
+    <span class="legend-item"><span class="dot dot-tpsp"></span>Có Top Pick / Side Pick (bấm để đổi, chuột phải để chọn việc/Unassign)</span>
   </div>
 
   <div class="section-title">Thêm RTG mới</div>
@@ -106,13 +117,26 @@ th{color:var(--sub);font-size:11px;text-transform:uppercase}
     <input id="newTpNum" placeholder="Số (vd: 07)">
     <button class="btn btn-tp" id="addTpBtn">+ Thêm thiết bị</button>
   </div>
-  <table><thead><tr><th>Thiết bị</th><th>Vị trí</th></tr></thead><tbody id="tpTableBody"></tbody></table>
+  <table><thead><tr><th>Thiết bị</th><th>Vị trí</th><th>Công việc</th></tr></thead><tbody id="tpTableBody"></tbody></table>
 
-  <div class="section-title">Nhật ký chuyển block</div>
+  <div class="section-title">Báo cáo lịch sử di chuyển</div>
+  <div class="add-row"><select id="reportPeriod"><option value="week">7 ngày gần nhất</option><option value="month">Tháng hiện tại</option><option value="year">Năm hiện tại</option><option value="all">Toàn bộ lịch sử</option><option value="custom">Tự chọn ngày</option><option value="shift">Ca hiện tại</option><option value="lastshift">Ca vừa kết thúc</option><option value="dayshift">Ca ngày 07:00–19:00 (chọn ngày)</option><option value="nightshift">Ca đêm 19:00–07:00 (chọn ngày)</option></select><input type="date" id="dateFrom" class="hidden" title="Ngày bắt đầu"><input type="date" id="dateTo" class="hidden" title="Ngày kết thúc"><button class="btn btn-primary" id="exportMovesBtn">Xuất báo cáo di chuyển</button><button class="btn btn-ghost" id="exportIncidentsBtn">Xuất báo cáo Breakdown/CM</button></div>
+  <div class="section-title">Nhật ký Breakdown / CM đang mở</div>
+  <div id="incidentFeed" class="feed"><div class="empty">Chưa có sự cố đang mở.</div></div>
+  <div class="section-title">Nhật ký chuyển block (toàn bộ)</div>
   <div class="feed" id="feed"><div class="empty">Chưa có thay đổi nào.</div></div>
+  <div class="section-title">Quản lý / Xóa thiết bị</div>
+  <div class="sub">Thiết bị đã xóa không còn hiện trên sơ đồ, lịch sử cũ vẫn được giữ cho báo cáo.</div>
+  <div id="equipmentAdmin"></div>
 </main>
 
 <div class="toast" id="toast"></div>
+<div class="modal-bg" id="incModalBg"><div class="modal">
+  <h3 id="incTitle"></h3>
+  <select id="incSelect"></select>
+  <input id="incCustom" class="hidden" placeholder="Nhập tên sự cố/công việc">
+  <div class="row"><button class="btn btn-primary" id="incOk">Bắt đầu ghi nhận</button><button class="btn btn-ghost" id="incCancel">Huỷ</button></div>
+</div></div>
 
 <div class="modal-bg" id="assignModalBg">
   <div class="modal">
@@ -137,11 +161,6 @@ th{color:var(--sub);font-size:11px;text-transform:uppercase}
 </div>
 
 <script>
-/* =====================================================================
-   1) FIREBASE CONFIG — thay bằng config thật của project Firebase bạn
-      tạo (xem README.md). Đây là thông tin công khai, không phải mật
-      khẩu — an toàn khi để trong code frontend.
-   ===================================================================== */
 const firebaseConfig = {
   apiKey: "AIzaSyDgNq8tGZ0z_H6uNfwoDNNDG4XPlHa9Ui8",
   authDomain: "ssit-equipment-tracker.firebaseapp.com",
@@ -156,7 +175,6 @@ const db = firebase.firestore();
 
 const LETTERS=['A','B','C','D','E','F','G','H','J','K','L','M','N','P','R','S','T','U','V','W','Y'];
 const RTG_LETTERS=['C','D','E','F','G','H','J','L','M','N','P','R','S','T','U','V'];
-const EXTRA_TP_BLOCKS=['5S','7S','SA','AS'];
 const SEED_RTG=[
   ['16','C'],['22','D'],['2','E'],['6','F'],['12','G'],['10','H'],['18','J'],['4','L'],
   ['3','M'],['1','N'],['7','P'],['9','R'],['8','S'],['5','T'],['11','U'],['14','V']
@@ -164,18 +182,24 @@ const SEED_RTG=[
 function pad2(n){ n=String(n); return n.length<2?('0'+n):n; }
 
 let myId=null, myName=null;
-let equipAll={}, events=[], accounts=[];
+let equipAll={}, events=[], accounts=[], incidents=[], activeIncidentByEquipment={};
+let incidentsLoaded=false, jobs=[];
+const JOBS=['Đi làm gù','Hỗ trợ bảo trì','Lót thảm cho cẩu Mobile','Vào block RTG','Phụ gate'];
 let seenEventIds=new Set(JSON.parse(localStorage.getItem('rtg_seen_events')||'[]'));
 let activeBlockCode=null;
 
 const $=function(s){ return document.querySelector(s); };
 function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); setTimeout(function(){ t.classList.remove('show'); },5000); }
 function escapeHtml(s){ return String(s).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
-function fmtTime(ts){ try{ return new Date(ts).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'}); }catch(e){return '';} }
+function fmtTime(ts){ try{ return new Date(ts).toLocaleString('vi-VN',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}); }catch(e){return '';} }
 function displayName(r){ return r.type==='RTG' ? ('RTG-'+r.name) : r.name; }
 function sibling(block){ if(!block) return null; const d=block[0], L=block.slice(1); return (d==='1'?'2':'1')+L; }
-function equipsAtBlock(code, type){ return Object.keys(equipAll).map(function(k){return [k,equipAll[k]];}).filter(function(e){ return e[1].block===code && (!type || e[1].type===type); }); }
+function equipsAtBlock(code, type){ return Object.keys(equipAll).map(function(k){return [k,equipAll[k]];}).filter(function(e){ return e[1].active!==false && e[1].block===code && (!type || e[1].type===type); }); }
 
+function devHtml(x){
+  const bad=activeIncidentByEquipment[x[0]];
+  return '<span class="dev'+(bad?' bd':'')+'">'+escapeHtml(displayName(x[1]))+(x[1].job?' · '+escapeHtml(x[1].job):'')+'</span>';
+}
 function customConfirm(msg){
   return new Promise(function(resolve){
     $('#confirmModalMsg').textContent=msg;
@@ -228,20 +252,25 @@ function renderMap(){
     LETTERS.forEach(function(L){
       const code=n+L;
       if(RTG_LETTERS.indexOf(L)!==-1){
-        const found=equipsAtBlock(code,'RTG')[0];
-        if(found){ html+='<div class="block-cell occ" data-letter="'+L+'" title="'+code+'"><div class="bc-code">'+code+'</div><div class="bc-rtg">'+escapeHtml(displayName(found[1]))+'</div></div>'; }
-        else{ html+='<div class="block-cell idle" data-letter="'+L+'" title="'+code+'"><div class="bc-code">'+code+'</div></div>'; }
+        const found=equipsAtBlock(code,'RTG');
+        html+='<div class="block-cell '+(found.length?'occ':'idle')+'" data-letter="'+L+'" data-block="'+code+'" title="'+code+'"><div class="bc-code">'+code+'</div>'+found.map(devHtml).join('')+'</div>';
       }else{
         const list=equipsAtBlock(code);
         const cls=list.length?'tpsp':'idle';
-        const label=list.length? list.map(function(x){return escapeHtml(displayName(x[1]));}).join(', '):'';
+        const label=list.map(devHtml).join('');
         html+='<div class="block-cell '+cls+'" data-assign-block="'+code+'" title="'+code+'"><div class="bc-code">'+code+'</div><div class="bc-rtg">'+label+'</div></div>';
       }
     });
   });
   grid.innerHTML=html;
-  grid.querySelectorAll('[data-letter]').forEach(function(cell){ cell.addEventListener('click',function(){ handleRtgLetterClick(cell.getAttribute('data-letter')); }); });
-  grid.querySelectorAll('[data-assign-block]').forEach(function(cell){ cell.addEventListener('click',function(){ openAssignModal(cell.getAttribute('data-assign-block')); }); });
+  grid.querySelectorAll('[data-letter]').forEach(function(cell){
+    cell.addEventListener('click',function(e){ e.stopPropagation(); closeMenu(); lastPoint={x:e.clientX,y:e.clientY}; handleRtgBlockClick(cell.getAttribute('data-block')); });
+    cell.addEventListener('contextmenu',function(e){ e.preventDefault(); e.stopPropagation(); lastPoint={x:e.clientX,y:e.clientY}; openIncidentForBlock(cell.getAttribute('data-block')); });
+  });
+  grid.querySelectorAll('[data-assign-block]').forEach(function(cell){
+    cell.addEventListener('click',function(){ openAssignModal(cell.getAttribute('data-assign-block')); });
+    cell.addEventListener('contextmenu',function(e){ e.preventDefault(); e.stopPropagation(); lastPoint={x:e.clientX,y:e.clientY}; openIncidentForBlock(cell.getAttribute('data-assign-block')); });
+  });
 }
 
 function renderExtraZones(){
@@ -255,31 +284,62 @@ function renderExtraZones(){
   g.innerHTML=positions.map(function(p){
     const list=equipsAtBlock(p.code);
     const cls=list.length?'tpsp':'idle';
-    const label=list.length? list.map(function(x){return escapeHtml(displayName(x[1]));}).join(', '):'';
+    const label=list.map(devHtml).join('');
     return '<div class="block-cell '+cls+'" data-assign-block="'+p.code+'" style="grid-column:'+p.col+';grid-row:'+p.row+'" title="'+p.code+'"><div class="bc-code">'+p.code+'</div><div class="bc-rtg">'+label+'</div></div>';
   }).join('');
-  g.querySelectorAll('[data-assign-block]').forEach(function(cell){ cell.addEventListener('click',function(){ openAssignModal(cell.getAttribute('data-assign-block')); }); });
+  g.querySelectorAll('[data-assign-block]').forEach(function(cell){
+    cell.addEventListener('click',function(){ openAssignModal(cell.getAttribute('data-assign-block')); });
+    cell.addEventListener('contextmenu',function(e){ e.preventDefault(); e.stopPropagation(); lastPoint={x:e.clientX,y:e.clientY}; openIncidentForBlock(cell.getAttribute('data-assign-block')); });
+  });
 }
 
-function handleRtgLetterClick(letter){
-  const f1=equipsAtBlock('1'+letter,'RTG')[0], f2=equipsAtBlock('2'+letter,'RTG')[0];
-  const found=f1||f2;
-  if(found){ confirmAndMove(found[0], sibling(found[1].block)); }
-  else{ openRtgAssignModal(letter); }
+function handleRtgBlockClick(code){
+  const found=equipsAtBlock(code,'RTG');
+  if(!found.length){ openRtgAssignModal(code); return; }
+  if(found.length===1){ confirmAndMove(found[0][0], sibling(code)); return; }
+  showMenu(found.map(function(x){ return ['Chuyển '+displayName(x[1])+' sang '+sibling(code), function(){ confirmAndMove(x[0],sibling(code)); }]; }));
 }
-
 function renderTpTable(){
   const body=$('#tpTableBody');
-  const ids=Object.keys(equipAll).filter(function(id){ return equipAll[id].type!=='RTG'; });
-  if(ids.length===0){ body.innerHTML='<tr><td colspan="2" class="empty">Chưa có thiết bị TP/SP nào.</td></tr>'; return; }
-  const assigned=ids.filter(function(id){ return equipAll[id].block; }).sort(function(a,b){ return String(equipAll[a].block).localeCompare(String(equipAll[b].block)); });
-  const unassigned=ids.filter(function(id){ return !equipAll[id].block; });
-  let rows='';
-  assigned.forEach(function(id){ const r=equipAll[id]; rows+='<tr><td>'+escapeHtml(displayName(r))+'</td><td>'+escapeHtml(r.block)+'</td></tr>'; });
-  if(unassigned.length){ rows+='<tr><td style="color:var(--sub)">Chưa gán lệnh</td><td style="color:var(--sub)">'+unassigned.map(function(id){return escapeHtml(displayName(equipAll[id]));}).join(', ')+'</td></tr>'; }
-  body.innerHTML=rows;
+  const ids=Object.keys(equipAll).filter(function(id){ return equipAll[id].active!==false && equipAll[id].type!=='RTG'; })
+    .sort(function(a,b){ return String(equipAll[a].name).localeCompare(String(equipAll[b].name)); });
+  if(!ids.length){ body.innerHTML='<tr><td colspan="3" class="empty">Chưa có thiết bị TP/SP nào.</td></tr>'; return; }
+  body.innerHTML=ids.map(function(id){
+    const r=equipAll[id];
+    return '<tr data-tp-id="'+escapeHtml(id)+'" class="'+(activeIncidentByEquipment[id]?'bd':'')+'"><td>'+escapeHtml(displayName(r))+'</td><td>'+escapeHtml(r.block||'Chưa gán')+'</td><td><select data-job="'+escapeHtml(id)+'"><option value="">Sẵn sàng</option>'+JOBS.map(function(j){ return '<option'+(r.job===j?' selected':'')+'>'+j+'</option>'; }).join('')+'</select></td></tr>';
+  }).join('');
+  body.querySelectorAll('[data-job]').forEach(function(sel){ sel.addEventListener('change',function(){ setJob(sel.getAttribute('data-job'),sel.value); }); });
+  body.querySelectorAll('tr[data-tp-id]').forEach(function(tr){
+    tr.addEventListener('contextmenu',function(e){
+      e.preventDefault(); e.stopPropagation();
+      lastPoint={x:e.clientX,y:e.clientY};
+      openTpContextMenu(tr.getAttribute('data-tp-id'));
+    });
+  });
 }
-
+async function setJob(id,job){
+  const r=equipAll[id], now=Date.now(), batch=db.batch();
+  const open=jobs.filter(function(x){ return x.equipmentId===id && !x.endAt; });
+  open.forEach(function(x){ batch.update(db.collection('jobs').doc(x.id),{endAt:now,endBy:myName}); });
+  if(job) batch.set(db.collection('jobs').doc(),{equipmentId:id,label:displayName(r),job:job,startAt:now,startBy:myName,endAt:null,endBy:null});
+  batch.update(db.collection('equipment').doc(id),{job:job,updatedBy:myName,updatedAt:now});
+  try{ await batch.commit(); toast(displayName(r)+': '+(job||'Sẵn sàng')); }
+  catch(err){ toast('Lỗi: '+err.message); renderTpTable(); }
+}
+async function unassignEquipment(id){
+  const r=equipAll[id];
+  if(!r) return;
+  const fromBlock=r.block||'Chưa gán';
+  if(!r.block){ toast(displayName(r)+' đang không ở block nào.'); return; }
+  if(!await customConfirm('Unassign '+displayName(r)+' khỏi block '+fromBlock+'?')) return;
+  const now=Date.now(), batch=db.batch();
+  const open=jobs.filter(function(x){ return x.equipmentId===id && !x.endAt; });
+  open.forEach(function(x){ batch.update(db.collection('jobs').doc(x.id),{endAt:now,endBy:myName}); });
+  batch.set(db.collection('equipment').doc(id),{block:'',letter:'',job:'',updatedBy:myName,updatedAt:now},{merge:true});
+  batch.set(db.collection('events').doc(),{label:displayName(r),fromBlock:fromBlock,toBlock:'Chưa gán',dispatcher:myName,ts:now});
+  try{ await batch.commit(); toast('Đã Unassign '+displayName(r)+' khỏi '+fromBlock+'.'); }
+  catch(err){ toast('Lỗi: '+err.message); }
+}
 function renderFeed(){
   const feed=$('#feed');
   if(events.length===0){ feed.innerHTML='<div class="empty">Chưa có thay đổi nào.</div>'; return; }
@@ -293,18 +353,18 @@ function openAssignModal(code){
   activeBlockCode=code;
   $('#assignModalBg').dataset.mode='tpsp';
   $('#assignModalTitle').textContent='Gán thiết bị vào block '+code;
-  const devices=Object.keys(equipAll).filter(function(id){ return equipAll[id].type!=='RTG'; });
+  const devices=Object.keys(equipAll).filter(function(id){ return equipAll[id].active!==false && equipAll[id].type!=='RTG'; });
   if(devices.length===0){ $('#assignDeviceSelect').innerHTML='<option value="">(chưa có thiết bị TP/SP nào)</option>'; }
   else{ $('#assignDeviceSelect').innerHTML=devices.map(function(id){ const r=equipAll[id]; return '<option value="'+id+'">'+escapeHtml(displayName(r))+(r.block?' (hiện ở '+escapeHtml(r.block)+')':'')+'</option>'; }).join(''); }
   $('#assignModalBg').classList.add('open');
 }
-function openRtgAssignModal(letter){
-  activeBlockCode='1'+letter;
+function openRtgAssignModal(code){
+  activeBlockCode=code;
   $('#assignModalBg').dataset.mode='rtg';
-  $('#assignModalTitle').textContent='Gán RTG vào block '+letter+' (block 1)';
-  const unassigned=Object.keys(equipAll).filter(function(id){ return equipAll[id].type==='RTG' && !equipAll[id].block; });
-  if(unassigned.length===0){ $('#assignDeviceSelect').innerHTML='<option value="">(không có RTG nào đang trống)</option>'; }
-  else{ $('#assignDeviceSelect').innerHTML=unassigned.map(function(id){ return '<option value="'+id+'">'+escapeHtml(displayName(equipAll[id]))+'</option>'; }).join(''); }
+  $('#assignModalTitle').textContent='Điều RTG về block '+code;
+  const list=Object.keys(equipAll).filter(function(id){ return equipAll[id].active!==false && equipAll[id].type==='RTG'; })
+    .sort(function(a,b){ return Number(equipAll[a].name)-Number(equipAll[b].name); });
+  $('#assignDeviceSelect').innerHTML=list.length? list.map(function(id){ const r=equipAll[id]; return '<option value="'+id+'">'+escapeHtml(displayName(r))+(r.block?' (đang ở '+escapeHtml(r.block)+')':'')+'</option>'; }).join('') : '<option value="">(chưa có RTG)</option>';
   $('#assignModalBg').classList.add('open');
 }
 function closeAssignModal(){ $('#assignModalBg').classList.remove('open'); activeBlockCode=null; }
@@ -320,7 +380,7 @@ async function confirmAndMove(id, newBlock){
 function doMove(id,newBlock){
   const r=equipAll[id]||{};
   const fromBlock=r.block||'Chưa gán';
-  db.collection('equipment').doc(id).set({ name:r.name, type:r.type, letter:r.letter||'', block:newBlock, updatedBy:myName, updatedAt:Date.now() }, {merge:true})
+  db.collection('equipment').doc(id).set({ name:r.name, type:r.type, letter:r.type==='RTG'?newBlock.slice(1):'', block:newBlock, active:true, updatedBy:myName, updatedAt:Date.now() }, {merge:true})
     .then(function(){
       return db.collection('events').add({ label:displayName(r), fromBlock:fromBlock, toBlock:newBlock, dispatcher:myName, ts:Date.now() });
     })
@@ -346,7 +406,7 @@ document.addEventListener('DOMContentLoaded', function(){
     const name=$('#newRtgName').value.trim(); const letter=$('#newRtgLetter').value;
     if(!name||!letter) return;
     const id='rtg_'+name.toLowerCase().replace(/[^a-z0-9]+/g,'-');
-    db.collection('equipment').doc(id).set({ name:name, type:'RTG', letter:letter, block:'1'+letter, updatedBy:myName, updatedAt:Date.now() })
+    db.collection('equipment').doc(id).set({ name:name, type:'RTG', letter:letter, block:'1'+letter, active:true, updatedBy:myName, updatedAt:Date.now() })
       .then(function(){ $('#newRtgName').value=''; toast('Đã thêm RTG-'+name+' vào block 1'+letter); })
       .catch(function(err){ toast('Lỗi: '+err.message); });
   });
@@ -355,7 +415,7 @@ document.addEventListener('DOMContentLoaded', function(){
     if(!num) return;
     const name=type+pad2(num);
     const id=type.toLowerCase()+'_'+name.toLowerCase();
-    db.collection('equipment').doc(id).set({ name:name, type:type, letter:'', block:'', updatedBy:myName, updatedAt:Date.now() })
+    db.collection('equipment').doc(id).set({ name:name, type:type, letter:'', block:'', active:true, updatedBy:myName, updatedAt:Date.now() })
       .then(function(){ $('#newTpNum').value=''; })
       .catch(function(err){ toast('Lỗi: '+err.message); });
   });
@@ -368,9 +428,222 @@ document.addEventListener('DOMContentLoaded', function(){
   $('#addAccountBtn').addEventListener('click', addAccountClick);
   $('#newAccountName').addEventListener('keydown', function(e){ if(e.key==='Enter') addAccountClick(); });
   $('#switchAccountBtn').addEventListener('click', switchAccount);
+  $('#dateFrom').value=$('#dateTo').value=ymd(new Date());
+  $('#reportPeriod').addEventListener('change',syncDateInputs); syncDateInputs();
+  $('#exportMovesBtn').addEventListener('click', exportMovementReport);
+  $('#exportIncidentsBtn').addEventListener('click', exportIncidentReport);
 
   init();
 });
+
+/* ---------- reports, incidents and equipment retirement ---------- */
+function fmtDate(ts){ return new Date(ts).toLocaleString('vi-VN'); }
+function shiftStart(t){
+  const d=new Date(t), h=d.getHours();
+  if(h>=19) d.setHours(19,0,0,0);
+  else if(h>=7) d.setHours(7,0,0,0);
+  else { d.setDate(d.getDate()-1); d.setHours(19,0,0,0); }
+  return d.getTime();
+}
+function ymd(d){ return d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate()); }
+function atTime(day,h){ const p=day.split('-').map(Number); return new Date(p[0],p[1]-1,p[2],h).getTime(); }
+function dayEnd(day){ return atTime(day,24)-1; }
+function getRange(period){
+  const now=Date.now(), d=new Date(), today=ymd(d), cur=shiftStart(now), from=$('#dateFrom').value, to=$('#dateTo').value;
+  if(period==='shift') return [cur,cur+12*3600000-1];
+  if(period==='lastshift') return [shiftStart(cur-60000),cur-1];
+  if(period==='dayshift') return from?[atTime(from,7),atTime(from,19)-1]:null;
+  if(period==='nightshift') return from?[atTime(from,19),atTime(from,31)-1]:null;
+  if(period==='custom') return from&&to&&from<=to?[atTime(from,0),dayEnd(to)]:null;
+  if(period==='week') return [new Date(d.getFullYear(),d.getMonth(),d.getDate()-6).getTime(),dayEnd(today)];
+  if(period==='month') return [new Date(d.getFullYear(),d.getMonth(),1).getTime(),dayEnd(today)];
+  if(period==='year') return [new Date(d.getFullYear(),0,1).getTime(),dayEnd(today)];
+  return [0,dayEnd(today)];
+}
+function syncDateInputs(){
+  const p=$('#reportPeriod').value;
+  $('#dateFrom').classList.toggle('hidden',['custom','dayshift','nightshift'].indexOf(p)===-1);
+  $('#dateTo').classList.toggle('hidden',p!=='custom');
+}
+function stamp(){ const d=new Date(); return d.getFullYear()+pad2(d.getMonth()+1)+pad2(d.getDate())+'_'+pad2(d.getHours())+pad2(d.getMinutes()); }
+function addSheet(wb,name,heads,rows){
+  const ws=wb.addWorksheet(name);
+  ws.addRow(heads).font={bold:true};
+  rows.forEach(function(r){ ws.addRow(r); });
+  if(!rows.length) ws.addRow(['Không có dữ liệu trong kỳ']);
+  ws.columns.forEach(function(c){ c.width=24; });
+  return ws;
+}
+function countBy(list,fn){
+  const o={}; list.forEach(function(x){ const k=fn(x); if(k) o[k]=(o[k]||0)+1; });
+  return Object.keys(o).map(function(k){return [k,o[k]];}).sort(function(a,b){return b[1]-a[1];});
+}
+function barChart(title,data){
+  const top=data.slice(0,10), c=document.createElement('canvas');
+  c.width=640; c.height=50+top.length*30;
+  const g=c.getContext('2d');
+  g.fillStyle='#fff'; g.fillRect(0,0,c.width,c.height);
+  g.fillStyle='#111'; g.font='bold 16px Arial'; g.fillText(title,10,24);
+  g.font='13px Arial';
+  top.forEach(function(r,i){
+    const y=42+i*30, w=420*r[1]/top[0][1];
+    g.fillStyle='#111'; g.fillText(String(r[0]).slice(0,20),10,y+15);
+    g.fillStyle='#2563eb'; g.fillRect(170,y,w,20);
+    g.fillStyle='#111'; g.fillText(r[1],178+w,y+15);
+  });
+  return {url:c.toDataURL('image/png'),w:c.width,h:c.height};
+}
+function addCharts(wb,charts){
+  const ws=wb.addWorksheet('Bieu do'); let row=0;
+  charts.forEach(function(ch){
+    if(!ch[1].length) return;
+    const img=barChart(ch[0],ch[1]);
+    ws.addImage(wb.addImage({base64:img.url,extension:'png'}),{tl:{col:0,row:row},ext:{width:img.w,height:img.h}});
+    row+=Math.ceil(img.h/20)+2;
+  });
+}
+async function saveBook(wb,name){
+  const buf=await wb.xlsx.writeBuffer();
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+  a.download=name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); },1000);
+}
+async function exportMovementReport(){
+  if(typeof ExcelJS==='undefined'){ toast('Không tải được thư viện Excel.'); return; }
+  const period=$('#reportPeriod').value, range=getRange(period);
+  if(!range){ toast('Hãy chọn ngày hợp lệ.'); return; }
+  const rows=events.filter(e=>e.ts>=range[0]&&e.ts<range[1]+1).sort((a,b)=>a.ts-b.ts);
+  const rtg=countBy(rows,e=>/^RTG-/.test(e.label)?e.label:null), who=countBy(rows,e=>e.dispatcher||'Không rõ'), blk=countBy(rows,e=>e.toBlock);
+  const wb=new ExcelJS.Workbook();
+  addSheet(wb,'Tong hop',['Chỉ số','Giá trị'],[['Từ',range[0]?fmtDate(range[0]):'Đầu lịch sử'],['Đến',fmtDate(range[1])],['Tổng lượt điều chuyển',rows.length],['RTG chuyển nhiều nhất',rtg[0]?rtg[0][0]+' ('+rtg[0][1]+')':''],['Người điều chuyển nhiều nhất',who[0]?who[0][0]+' ('+who[0][1]+')':'']]);
+  addCharts(wb,[['Số lượt theo RTG (top 10)',rtg],['Số lượt theo Dispatcher (top 10)',who],['Block được chuyển đến (top 10)',blk]]);
+  addSheet(wb,'Lich su di chuyen',['Thời gian','Thiết bị','Từ','Đến','Dispatcher'],rows.map(e=>[fmtDate(e.ts),e.label,e.fromBlock,e.toBlock,e.dispatcher]));
+  addSheet(wb,'Theo RTG',['RTG','Số lượt'],rtg);
+  addSheet(wb,'Theo Dispatcher',['Dispatcher','Số lượt'],who);
+  addSheet(wb,'Cong viec TP-SP',['Thiết bị','Công việc','Bắt đầu','Kết thúc','Người ghi','Người kết thúc'],
+    jobs.filter(x=>x.startAt<=range[1]&&(!x.endAt||x.endAt>=range[0])).sort((a,b)=>a.startAt-b.startAt).map(x=>[x.label,x.job,fmtDate(x.startAt),x.endAt?fmtDate(x.endAt):'Đang làm',x.startBy,x.endBy||'']));
+  await saveBook(wb,'SSIT_Movement_'+period+'_'+stamp()+'.xlsx');
+  toast('Đã tạo báo cáo ('+rows.length+' lượt).');
+}
+async function exportIncidentReport(){
+  if(typeof ExcelJS==='undefined'){ toast('Không tải được thư viện Excel.'); return; }
+  const period=$('#reportPeriod').value, range=getRange(period);
+  if(!range){ toast('Hãy chọn ngày hợp lệ.'); return; }
+  const rows=incidents.filter(x=>x.startAt<=range[1]&&(!x.endAt||x.endAt>=range[0])).sort((a,b)=>a.startAt-b.startAt);
+  const wb=new ExcelJS.Workbook();
+  const ws=addSheet(wb,'Breakdown CM',['Tên thiết bị','Tên sự cố','Loại','Giờ bắt đầu','Giờ kết thúc','Phút trong kỳ (hh:mm)','Người ghi nhận','Người kết thúc'],
+    rows.map(x=>[x.equipmentLabel,x.incidentName,x.kind==='CM'?'CM':'BD',fmtDate(x.startAt),x.endAt?fmtDate(x.endAt):'Chưa kết thúc',Math.max(0,Math.floor((Math.min(x.endAt||Date.now(),range[1])-Math.max(x.startAt,range[0]))/60000))/1440,x.startBy,x.endedBy||'']));
+  ws.getColumn(6).numFmt='[hh]:mm';
+  addCharts(wb,[['Số sự cố theo thiết bị',countBy(rows,x=>x.equipmentLabel)],['Số lần theo tên sự cố',countBy(rows,x=>x.incidentName)]]);
+  await saveBook(wb,'SSIT_Breakdown_CM_'+period+'_'+stamp()+'.xlsx');
+  toast('Đã tạo báo cáo ('+rows.length+' sự cố).');
+}
+function renderIncidents(){
+  incidentsLoaded=true;
+  const active=incidents.filter(x=>!x.endAt);
+  $('#incidentFeed').innerHTML=active.length?active.map(x=>'<div class="feed-item"><b>'+escapeHtml(x.equipmentLabel||x.equipmentId)+'</b> · '+escapeHtml(x.kind)+' · '+escapeHtml(x.incidentName)+'<span class="feed-time">Bắt đầu '+fmtDate(x.startAt)+'</span></div>').join(''):'<div class="empty">Chưa có sự cố đang mở.</div>';
+  activeIncidentByEquipment={}; active.forEach(x=>activeIncidentByEquipment[x.equipmentId]=x);
+}
+const PRESETS={Breakdown:['Engine','Electrical','Hydraulic','Tyre','SPREADER','GANTRY','HOIST'],CM:['Preventive Maintenance','Corrective Maintenance','Inspection']};
+let lastPoint={x:100,y:100};
+document.addEventListener('contextmenu',function(e){ lastPoint={x:e.clientX,y:e.clientY}; },true);
+function closeMenu(){ const m=$('.ctx'); if(m) m.remove(); }
+document.addEventListener('click',closeMenu);
+window.addEventListener('scroll',closeMenu,true);
+function showMenu(items){
+  closeMenu();
+  const m=document.createElement('div'); m.className='ctx';
+  items.forEach(function(it){
+    if(it==='---'){ const sep=document.createElement('div'); sep.className='ctx-sep'; m.appendChild(sep); return; }
+    const btn=document.createElement('button'); btn.textContent=it[0]; btn.addEventListener('click',function(e){ e.stopPropagation(); closeMenu(); it[1](); }); m.appendChild(btn);
+  });
+  document.body.appendChild(m);
+  m.style.left=Math.max(4,Math.min(lastPoint.x,innerWidth-m.offsetWidth-4))+'px';
+  m.style.top=Math.max(4,Math.min(lastPoint.y,innerHeight-m.offsetHeight-4))+'px';
+}
+function buildTpItems(id,r){
+  const items=[];
+  if(r.block) items.push(['Unassign khỏi '+r.block, function(){ unassignEquipment(id); }]);
+  JOBS.forEach(function(job){
+    const active=r.job===job;
+    items.push([(active?'✓ ':'')+job, function(){ setJob(id, active?'':job); }]);
+  });
+  if(r.job) items.push(['Kết thúc công việc (Sẵn sàng)', function(){ setJob(id,''); }]);
+  return items;
+}
+function openTpContextMenu(id){
+  if(!myName) return;
+  const r=equipAll[id];
+  if(!r) return;
+  const name=displayName(r);
+  const items=buildTpItems(id,r);
+  if(incidentsLoaded){
+    const ex=activeIncidentByEquipment[id];
+    items.push('---');
+    if(ex) items.push(['Kết thúc '+ex.kind+' · '+name, function(){ endIncident(ex,name); }]);
+    else ['Breakdown','CM'].forEach(function(k){ items.push([k+' · '+name, function(){ openIncidentModal(id,name,r.block||'Chưa gán',k); }]); });
+  }
+  items.push('---');
+  items.push(['Xóa '+name, function(){ deleteEquipment(id); }]);
+  showMenu(items);
+}
+function openIncidentForBlock(code){
+  if(!myName) return;
+  if(!incidentsLoaded){ toast('Chưa tải xong nhật ký Breakdown/CM.'); return; }
+  const devices=equipsAtBlock(code);
+  if(!devices.length){ toast('Block '+code+' chưa có thiết bị.'); return; }
+  const items=[];
+  devices.forEach(function(d){
+    const id=d[0], r=d[1], name=displayName(r), ex=activeIncidentByEquipment[id];
+    if(ex) items.push(['Kết thúc '+ex.kind+' · '+name, function(){ endIncident(ex,name); }]);
+    else ['Breakdown','CM'].forEach(function(k){ items.push([k+' · '+name, function(){ openIncidentModal(id,name,code,k); }]); });
+    if(r.type!=='RTG'){
+      items.push('---');
+      buildTpItems(id,r).forEach(function(it){ items.push(it); });
+    }
+  });
+  items.push('---');
+  devices.forEach(function(d){ items.push(['Xóa '+displayName(d[1]), function(){ deleteEquipment(d[0]); }]); });
+  showMenu(items);
+}
+async function endIncident(ex,name){
+  if(!await customConfirm('Kết thúc '+ex.kind+' "'+ex.incidentName+'" của '+name+'?')) return;
+  try{ await db.collection('incidents').doc(ex.id).update({endAt:Date.now(),endedBy:myName}); toast('Đã kết thúc '+ex.kind+'.'); }
+  catch(err){ toast('Lỗi: '+err.message); }
+}
+function openIncidentModal(id,name,code,kind){
+  $('#incTitle').textContent=kind+' · '+name+' · block '+code;
+  $('#incSelect').innerHTML=PRESETS[kind].map(function(v){return '<option>'+v+'</option>';}).join('')+'<option value="">Tự nhập…</option>';
+  $('#incCustom').value=''; $('#incCustom').classList.add('hidden');
+  $('#incSelect').onchange=function(){ $('#incCustom').classList.toggle('hidden',this.value!==''); };
+  $('#incCancel').onclick=function(){ $('#incModalBg').classList.remove('open'); };
+  $('#incOk').onclick=async function(){
+    const incidentName=($('#incSelect').value||$('#incCustom').value).trim();
+    if(!incidentName){ toast('Chưa nhập tên sự cố.'); return; }
+    $('#incModalBg').classList.remove('open');
+    if(activeIncidentByEquipment[id]){ toast(name+' đã có sự cố đang mở.'); return; }
+    try{ await db.collection('incidents').add({equipmentId:id,equipmentLabel:name,block:code,kind:kind,incidentName:incidentName,startAt:Date.now(),startBy:myName,endAt:null,endedBy:null}); toast('Đã ghi nhận '+kind+' cho '+name+'.'); }
+    catch(err){ toast('Lỗi: '+err.message); }
+  };
+  $('#incModalBg').classList.add('open');
+}
+function renderEquipmentAdmin(){
+  if(!incidentsLoaded){ $('#equipmentAdmin').innerHTML='<div class="empty">Đang tải nhật ký Breakdown/CM…</div>'; return; }
+  const rows=Object.keys(equipAll).map(id=>({id:id,r:equipAll[id]})).filter(x=>x.r.active!==false);
+  $('#equipmentAdmin').innerHTML=rows.length?'<table><thead><tr><th>Thiết bị</th><th>Block</th><th></th></tr></thead><tbody>'+rows.map(x=>'<tr><td>'+escapeHtml(displayName(x.r))+'</td><td>'+escapeHtml(x.r.block||'Chưa gán')+'</td><td><button class="btn btn-del" data-retire="'+escapeHtml(x.id)+'">Xóa</button></td></tr>').join('')+'</tbody></table>':'<div class="empty">Không có thiết bị đang hoạt động.</div>';
+  $('#equipmentAdmin').querySelectorAll('[data-retire]').forEach(btn=>btn.addEventListener('click',function(){ deleteEquipment(this.getAttribute('data-retire')); }));
+}
+async function deleteEquipment(id){
+  const r=equipAll[id];
+  if(activeIncidentByEquipment[id]){ toast('Hãy kết thúc BD/CM trước khi xóa thiết bị.'); return; }
+  if(!await customConfirm('Xóa '+displayName(r)+'? Lịch sử cũ vẫn được giữ.')) return;
+  try{
+    if(r.job) await setJob(id,'');
+    await db.collection('equipment').doc(id).set({active:false,job:'',retiredAt:Date.now(),retiredBy:myName},{merge:true});
+    toast('Đã xóa '+displayName(r)+'.');
+  }catch(err){ toast('Không thể xóa: '+err.message); }
+}
 
 /* ---------- realtime listeners (true push via Firestore, no polling) ---------- */
 function markSeen(id){ seenEventIds.add(id); try{ localStorage.setItem('rtg_seen_events', JSON.stringify(Array.from(seenEventIds).slice(-200))); }catch(e){} }
@@ -402,7 +675,7 @@ function init(){
     db.collection('equipment').onSnapshot(function(snap){
       equipAll={};
       snap.forEach(function(doc){ equipAll[doc.id]=doc.data(); });
-      renderMap(); renderExtraZones(); renderTpTable();
+      renderMap(); renderExtraZones(); renderTpTable(); renderEquipmentAdmin();
     }, function(err){ $('#headerSub').textContent='Lỗi kết nối Firestore: '+err.message; });
 
     db.collection('accounts').onSnapshot(function(snap){
@@ -410,7 +683,7 @@ function init(){
       renderAccountSelect();
     });
 
-    db.collection('events').orderBy('ts','desc').limit(20).onSnapshot(function(snap){
+    db.collection('events').orderBy('ts','desc').onSnapshot(function(snap){
       events=[]; snap.forEach(function(doc){ events.push(Object.assign({id:doc.id}, doc.data())); });
       renderFeed();
       if(!firstEventsLoad){
@@ -422,6 +695,15 @@ function init(){
         });
       } else { events.forEach(function(e){ markSeen(e.id); }); firstEventsLoad=false; }
     });
+
+    db.collection('incidents').orderBy('startAt','desc').onSnapshot(function(snap){
+      incidents=[]; snap.forEach(function(doc){incidents.push(Object.assign({id:doc.id},doc.data()));});
+      renderIncidents(); renderMap(); renderExtraZones(); renderTpTable(); renderEquipmentAdmin();
+    },function(err){toast('Lỗi tải Breakdown/CM: '+err.message);});
+
+    db.collection('jobs').onSnapshot(function(snap){
+      jobs=[]; snap.forEach(function(doc){ jobs.push(Object.assign({id:doc.id},doc.data())); });
+    },function(err){toast('Lỗi tải công việc TP/SP: '+err.message);});
 
     const saved=localStorage.getItem('rtg_my_account');
     if(saved){
