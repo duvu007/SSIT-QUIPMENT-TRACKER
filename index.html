@@ -238,7 +238,7 @@ function renderMap(){
       if(RTG_LETTERS.indexOf(L)!==-1){
         const found=equipsAtBlock(code,'RTG')[0];
         if(found){ html+='<div class="block-cell occ" data-letter="'+L+'" data-block="'+code+'" title="'+code+'"><div class="bc-code">'+code+'</div><div class="bc-rtg">'+escapeHtml(displayName(found[1]))+'</div></div>'; }
-        else{ html+='<div class="block-cell idle" data-letter="'+L+'" title="'+code+'"><div class="bc-code">'+code+'</div></div>'; }
+        else{ html+='<div class="block-cell idle" data-letter="'+L+'" data-block="'+code+'" title="'+code+'"><div class="bc-code">'+code+'</div></div>'; }
       }else{
         const list=equipsAtBlock(code);
         const cls=list.length?'tpsp':'idle';
