@@ -516,7 +516,9 @@ function init(){
     db.collection('incidents').orderBy('startAt','desc').onSnapshot(function(snap){
       incidents=[]; snap.forEach(function(doc){incidents.push(Object.assign({id:doc.id},doc.data()));});
       renderIncidents(); renderEquipmentAdmin();
-    },function(err){toast('Lỗi tải Breakdown/CM: '+err.message);});\n\n    const saved=localStorage.getItem('rtg_my_account');
+    },function(err){toast('Lỗi tải Breakdown/CM: '+err.message);});
+
+    const saved=localStorage.getItem('rtg_my_account');
     if(saved){
       try{ const obj=JSON.parse(saved); selectAccount(obj.id,obj.name); return; }catch(e){}
     }
