@@ -374,7 +374,8 @@ document.addEventListener('DOMContentLoaded', function(){
   });
   $('#addAccountBtn').addEventListener('click', addAccountClick);
   $('#newAccountName').addEventListener('keydown', function(e){ if(e.key==='Enter') addAccountClick(); });
-  $('#switchAccountBtn').addEventListener('click', switchAccount);\n  $('#exportMovesBtn').addEventListener('click', exportMovementReport);
+  $('#switchAccountBtn').addEventListener('click', switchAccount);
+  $('#exportMovesBtn').addEventListener('click', exportMovementReport);
   $('#exportIncidentsBtn').addEventListener('click', exportIncidentReport);
 
   init();
@@ -394,7 +395,7 @@ function exportMovementReport(){
   const period=$('#reportPeriod').value, start=getPeriodStart(period);
   const rows=events.filter(e=>Number(e.ts||0)>=start).sort((a,b)=>a.ts-b.ts);
   const byRtg={}, byDispatcher={};
-  rows.forEach(e=>{ const label=e.label||'Không rõ'; const who=e.dispatcher||'Không rõ'; byRtg[label]=(byRtg[label]||0)+1; byDispatcher[who]=(byDispatcher[who]||0)+1; });
+  rows.forEach(e=>{ const label=e.label||'Không rõ'; const who=e.dispatcher||'Không rõ'; if(/^RTG[-\s]/i.test(label)) byRtg[label]=(byRtg[label]||0)+1; byDispatcher[who]=(byDispatcher[who]||0)+1; });
   const sortCounts=o=>Object.keys(o).map(k=>({Tên:k,Số_lần:o[k]})).sort((a,b)=>b.Số_lần-a.Số_lần);
   const wb=XLSX.utils.book_new();
   const detail=rows.map(e=>({Thiet_bi:e.label||'',Tu_block:e.fromBlock||'',Den_block:e.toBlock||'',Dispatcher:e.dispatcher||'',Thoi_gian:fmtDate(e.ts)}));
@@ -460,7 +461,8 @@ function renderEquipmentAdmin(){
     toast('Đã ngừng sử dụng '+displayName(r)+'.');
   }));
 }
-\n/* ---------- realtime listeners (true push via Firestore, no polling) ---------- */
+
+/* ---------- realtime listeners (true push via Firestore, no polling) ---------- */
 function markSeen(id){ seenEventIds.add(id); try{ localStorage.setItem('rtg_seen_events', JSON.stringify(Array.from(seenEventIds).slice(-200))); }catch(e){} }
 let firstEventsLoad=true;
 
@@ -490,7 +492,7 @@ function init(){
     db.collection('equipment').onSnapshot(function(snap){
       equipAll={};
       snap.forEach(function(doc){ equipAll[doc.id]=doc.data(); });
-      renderMap(); renderExtraZones(); renderTpTable();
+      renderMap(); renderExtraZones(); renderTpTable(); renderEquipmentAdmin();
     }, function(err){ $('#headerSub').textContent='Lỗi kết nối Firestore: '+err.message; });
 
     db.collection('accounts').onSnapshot(function(snap){
@@ -511,7 +513,10 @@ function init(){
       } else { events.forEach(function(e){ markSeen(e.id); }); firstEventsLoad=false; }
     });
 
-    db.collection('incidents').orderBy('startAt','desc').onSnapshot(function(snap){\n      incidents=[]; snap.forEach(function(doc){incidents.push(Object.assign({id:doc.id},doc.data()));});\n      renderIncidents(); renderEquipmentAdmin();\n    },function(err){toast('Lỗi tải Breakdown/CM: '+err.message);});\n\n    const saved=localStorage.getItem('rtg_my_account');
+    db.collection('incidents').orderBy('startAt','desc').onSnapshot(function(snap){
+      incidents=[]; snap.forEach(function(doc){incidents.push(Object.assign({id:doc.id},doc.data()));});
+      renderIncidents(); renderEquipmentAdmin();
+    },function(err){toast('Lỗi tải Breakdown/CM: '+err.message);});\n\n    const saved=localStorage.getItem('rtg_my_account');
     if(saved){
       try{ const obj=JSON.parse(saved); selectAccount(obj.id,obj.name); return; }catch(e){}
     }
