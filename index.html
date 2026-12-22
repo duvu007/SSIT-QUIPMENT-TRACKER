@@ -111,6 +111,7 @@ tr.bd td{background:#8b0000;color:#fff}
   </div>
 
   <div class="section-title">Vị trí thiết bị Top Pick / Side Pick</div>
+  <div class="sub">Chuột phải vào thiết bị (trên sơ đồ hoặc trong bảng) để chọn công việc, Unassign, BD/CM.</div>
   <div class="add-row">
     <select id="newTpType"><option value="TP">Top Pick</option><option value="SP">Side Pick</option></select>
     <input id="newTpNum" placeholder="Số (vd: 07)">
@@ -302,9 +303,9 @@ function renderTpTable(){
   if(!ids.length){ body.innerHTML='<tr><td colspan="3" class="empty">Chưa có thiết bị TP/SP nào.</td></tr>'; return; }
   body.innerHTML=ids.map(function(id){
     const r=equipAll[id];
-    return '<tr class="'+(activeIncidentByEquipment[id]?'bd':'')+'"><td>'+escapeHtml(displayName(r))+'</td><td>'+escapeHtml(r.block||'Chưa gán')+'</td><td><select data-job="'+escapeHtml(id)+'"><option value="">Sẵn sàng</option>'+JOBS.map(function(j){ return '<option'+(r.job===j?' selected':'')+'>'+j+'</option>'; }).join('')+'</select></td></tr>';
+    return '<tr class="'+(activeIncidentByEquipment[id]?'bd':'')+'" data-dev="'+escapeHtml(id)+'"><td>'+escapeHtml(displayName(r))+'</td><td>'+escapeHtml(r.block||'Unassigned')+'</td><td>'+escapeHtml(r.job||(r.block?'Sẵn sàng':'Không hoạt động'))+'</td></tr>';
   }).join('');
-  body.querySelectorAll('[data-job]').forEach(function(sel){ sel.addEventListener('change',function(){ setJob(sel.getAttribute('data-job'),sel.value); }); });
+  body.querySelectorAll('[data-dev]').forEach(function(tr){ tr.addEventListener('contextmenu',function(e){ e.preventDefault(); openDeviceMenu(tr.getAttribute('data-dev')); }); });
 }
 async function setJob(id,job){
   const r=equipAll[id], now=Date.now(), batch=db.batch();
@@ -490,7 +491,7 @@ async function exportMovementReport(){
   const period=$('#reportPeriod').value, range=getRange(period);
   if(!range){ toast('Hãy chọn ngày hợp lệ.'); return; }
   const rows=events.filter(e=>e.ts>=range[0]&&e.ts<range[1]+1).sort((a,b)=>a.ts-b.ts);
-  const rtg=countBy(rows,e=>/^RTG-/.test(e.label)?e.label:null), who=countBy(rows,e=>e.dispatcher||'Không rõ'), blk=countBy(rows,e=>e.toBlock);
+  const rtg=countBy(rows,e=>/^RTG-/.test(e.label)?e.label:null), who=countBy(rows,e=>e.dispatcher||'Không rõ'), blk=countBy(rows,e=>e.toBlock==='Unassigned'?null:e.toBlock);
   const wb=new ExcelJS.Workbook();
   addSheet(wb,'Tong hop',['Chỉ số','Giá trị'],[['Từ',range[0]?fmtDate(range[0]):'Đầu lịch sử'],['Đến',fmtDate(range[1])],['Tổng lượt điều chuyển',rows.length],['RTG chuyển nhiều nhất',rtg[0]?rtg[0][0]+' ('+rtg[0][1]+')':''],['Người điều chuyển nhiều nhất',who[0]?who[0][0]+' ('+who[0][1]+')':'']]);
   addCharts(wb,[['Số lượt theo RTG (top 10)',rtg],['Số lượt theo Dispatcher (top 10)',who],['Block được chuyển đến (top 10)',blk]]);
@@ -537,17 +538,34 @@ function showMenu(items){
 }
 function openIncidentForBlock(code){
   if(!myName) return;
-  if(!incidentsLoaded){ toast('Chưa tải xong nhật ký Breakdown/CM.'); return; }
   const devices=equipsAtBlock(code);
   if(!devices.length){ toast('Block '+code+' chưa có thiết bị.'); return; }
-  const items=[];
-  devices.forEach(function(d){
-    const id=d[0], name=displayName(d[1]), ex=activeIncidentByEquipment[id];
-    if(ex) items.push(['Kết thúc '+ex.kind+' · '+name, function(){ endIncident(ex,name); }]);
-    else ['Breakdown','CM'].forEach(function(k){ items.push([k+' · '+name, function(){ openIncidentModal(id,name,code,k); }]); });
-  });
-  devices.forEach(function(d){ items.push(['Xóa '+displayName(d[1]), function(){ deleteEquipment(d[0]); }]); });
+  if(devices.length===1){ openDeviceMenu(devices[0][0]); return; }
+  showMenu(devices.map(function(d){ return [displayName(d[1])+' ▸', function(){ openDeviceMenu(d[0]); }]; }));
+}
+function openDeviceMenu(id){
+  if(!myName) return;
+  if(!incidentsLoaded){ toast('Chưa tải xong nhật ký Breakdown/CM.'); return; }
+  const r=equipAll[id], name=displayName(r), ex=activeIncidentByEquipment[id], items=[];
+  if(r.type!=='RTG'){
+    JOBS.forEach(function(j){ if(r.job!==j) items.push([name+': '+j, function(){ setJob(id,j); }]); });
+    if(r.job) items.push([name+': Xong việc (sẵn sàng)', function(){ setJob(id,''); }]);
+    if(r.block) items.push(['Unassign '+name, function(){ unassign(id); }]);
+  }
+  if(ex) items.push(['Kết thúc '+ex.kind+' · '+name, function(){ endIncident(ex,name); }]);
+  else if(r.block) ['Breakdown','CM'].forEach(function(k){ items.push([k+' · '+name, function(){ openIncidentModal(id,name,r.block,k); }]); });
+  items.push(['Xóa '+name, function(){ deleteEquipment(id); }]);
   showMenu(items);
+}
+async function unassign(id){
+  const r=equipAll[id];
+  if(!await customConfirm('Đưa '+displayName(r)+' ra khỏi block '+r.block+' (không hoạt động)?')) return;
+  const from=r.block;
+  try{
+    if(r.job) await setJob(id,'');
+    await db.collection('equipment').doc(id).set({block:'',job:'',updatedBy:myName,updatedAt:Date.now()},{merge:true});
+    await db.collection('events').add({label:displayName(r),fromBlock:from,toBlock:'Unassigned',dispatcher:myName,ts:Date.now()});
+  }catch(err){ toast('Lỗi: '+err.message); }
 }
 async function endIncident(ex,name){
   if(!await customConfirm('Kết thúc '+ex.kind+' "'+ex.incidentName+'" của '+name+'?')) return;
